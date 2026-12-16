@@ -265,7 +265,9 @@ class DiffusionProvider:
                 strength=0.75, num_inference_steps=self.steps, guidance_scale=self.guidance,
                 width=size[0], height=size[1],
             ).images[0]
-        return out.resize(person.size)
+        # Only the clothing region comes from the generated image: face, hands and background keep
+        # the original pixels and full resolution (the model works at 512-768 px).
+        return Image.composite(out.resize(person.size, Image.LANCZOS), person.convert("RGB"), mask)
 
 
 def _fit64(size: tuple[int, int], target: int = 768) -> tuple[int, int]:
