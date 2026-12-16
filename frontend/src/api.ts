@@ -3,7 +3,7 @@
 export type Category = 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes'
 export type Occasion = 'casual' | 'work' | 'formal' | 'date' | 'sport'
 export type EventKind = 'like' | 'dislike' | 'wear' | 'skip'
-export type Provider = 'overlay' | 'diffusion' | 'idm_vton'
+export type Provider = 'overlay' | 'diffusion_fast' | 'diffusion' | 'idm_vton'
 
 export interface QuizAnswers {
   styles: string[]
