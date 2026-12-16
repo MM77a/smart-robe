@@ -86,3 +86,32 @@ def test_validation_errors(client):
     assert r.status_code == 422
     r = client.post(f"/api/users/{uid}/events", json={"kind": "wear", "item_ids": ["someone-elses"]})
     assert r.status_code == 422
+
+
+def test_style_dna_and_wanted_vs_owned(client):
+    uid = client.post("/api/users", json={"name": "Dna"}).json()["id"]
+    assert client.get(f"/api/users/{uid}/style-dna").json()["overall"]["n_images"] == 0
+    for i, color in enumerate([(20, 20, 20), (200, 30, 40), (240, 240, 230)]):
+        r = client.post(f"/api/users/{uid}/items", files={"file": (f"g{i}.png", garment_png(color), "image/png")},
+                        data={"category": "top"})
+        assert r.status_code == 201
+    for src, color in (("liked", (180, 140, 90)), ("saved", (90, 60, 30)), ("purchased", (20, 20, 20))):
+        r = client.post(f"/api/users/{uid}/inspirations",
+                        files={"file": ("x.png", garment_png(color, "ellipse"), "image/png")},
+                        data={"source": src, "taken_at": "2026-10-01T00:00:00Z"})
+        assert r.status_code == 201, r.text
+        assert len(r.json()["top_styles"]) == 3
+    assert client.post(f"/api/users/{uid}/inspirations", files={"file": ("x.png", garment_png(), "image/png")},
+                       data={"source": "stolen"}).status_code == 422
+    xs = client.get(f"/api/users/{uid}/inspirations").json()
+    assert len(xs) == 3
+    dna = client.get(f"/api/users/{uid}/style-dna").json()
+    assert dna["overall"]["n_images"] == 6
+    shares = [s["share"] for s in dna["overall"]["styles"]]
+    assert abs(sum(shares) - 1) < 0.01 and len(shares) == 16
+    assert len(dna["overall"]["dimensions"]) == 5
+    assert dna["wanted"]["n_images"] == 2 and dna["owned"]["n_images"] == 4
+    cmp = dna["compare"]
+    assert cmp["gaps"] and len(cmp["recreate"]) == 2 and cmp["distance"] is not None
+    assert client.delete(f"/api/inspirations/{xs[0]['id']}").status_code == 204
+    assert len(client.get(f"/api/users/{uid}/inspirations").json()) == 2

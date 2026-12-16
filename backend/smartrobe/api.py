@@ -2,21 +2,23 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import services
 from .config import get_settings
-from .db import Item, TryOnJob, User, get_db
+from .db import Inspiration, Item, TryOnJob, User, get_db
 from .ml.embedder import get_embedder
 from .ml.recommender import OCCASIONS
 from .ml.segment import get_segmenter
 from .ml.tagging import PALETTE
 from .ml.taste import ARCHETYPES, QUIZ
-from .schemas import (EventIn, Insights, ItemOut, ItemUpdate, Occasion, OutfitOut, QuizAnswers, TryOnJobOut,
+from .schemas import (EventIn, Insights, InspirationOut, ItemOut, ItemUpdate, Occasion, OutfitOut, QuizAnswers, TryOnJobOut,
                       UserCreate, UserOut)
 
 router = APIRouter(prefix="/api")
@@ -168,6 +170,49 @@ def insights(user_id: str, db: DB) -> Insights:
 
 # ── try-on ───────────────────────────────────────────────────────────────────
 
+@router.get("/users/{user_id}/inspirations", response_model=list[InspirationOut])
+def list_inspirations(user_id: str, db: DB) -> list[InspirationOut]:
+    _user(db, user_id)
+    xs = db.scalars(select(Inspiration).where(Inspiration.user_id == user_id)
+                    .order_by(Inspiration.created_at.desc()))
+    return [services.inspiration_out(x) for x in xs]
+
+
+@router.post("/users/{user_id}/inspirations", response_model=InspirationOut, status_code=201)
+async def upload_inspiration(
+    user_id: str,
+    db: DB,
+    file: Annotated[UploadFile, File()],
+    source: Annotated[str, Form()] = "liked",
+    note: Annotated[str | None, Form()] = None,
+    taken_at: Annotated[datetime | None, Form()] = None,
+) -> InspirationOut:
+    user = _user(db, user_id)
+    if source not in services.INSPIRATION_SOURCES:
+        raise HTTPException(422, f"source must be one of {', '.join(services.INSPIRATION_SOURCES)}")
+    data = await _read(file)
+    try:
+        x = services.add_inspiration(db, user, data, source, note, taken_at)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return services.inspiration_out(x)
+
+
+@router.delete("/inspirations/{inspiration_id}", status_code=204)
+def delete_inspiration(inspiration_id: str, db: DB) -> None:
+    x = db.get(Inspiration, inspiration_id)
+    if x is None:
+        raise HTTPException(404, "Inspiration not found")
+    services.delete_inspiration(db, x)
+
+
+@router.get("/users/{user_id}/style-dna")
+def style_dna_profile(user_id: str, db: DB) -> dict:
+    """Weighted style mix, five dimensions, facets and trend, for everything the person has shown us,
+    split into what they want (liked / saved) and what they own (closet, purchases, worn)."""
+    return services.style_profile(db, _user(db, user_id))
+
+
 @router.post("/users/{user_id}/tryon", response_model=TryOnJobOut, status_code=202)
 async def start_tryon(
     user_id: str,
@@ -183,7 +228,7 @@ async def start_tryon(
     except Exception as exc:
         raise HTTPException(422, "item_ids must be a JSON list") from exc
     provider = provider or get_settings().tryon
-    if provider not in ("overlay", "diffusion", "idm_vton"):
+    if provider not in ("overlay", "diffusion_fast", "diffusion", "idm_vton"):
         raise HTTPException(422, "Unknown provider")
     data = await _read(photo)
     try:

@@ -10,14 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import storage
-from .db import Event, Item, TryOnJob, User, session_factory, utcnow
+from .db import Event, Inspiration, Item, TryOnJob, User, session_factory, utcnow
 from .ml import recommender as rec
-from .ml import taste
+from .ml import style_dna, taste
 from .ml.embedder import get_embedder
 from .ml.segment import cutout, get_segmenter
 from .ml.tagging import auto_tags
 from .ml.tryon import GarmentInput, get_provider
-from .schemas import Insights, ItemOut, QuizAnswers, TryOnJobOut, UserOut
+from .schemas import Insights, InspirationOut, ItemOut, QuizAnswers, TryOnJobOut, UserOut
 
 log = logging.getLogger(__name__)
 
@@ -246,3 +246,72 @@ def run_tryon_job(job_id: str) -> None:
         job.finished_at = utcnow()
         db.commit()
 
+
+
+# ── style DNA and wanted vs owned ────────────────────────────────────────────
+
+INSPIRATION_SOURCES = ("liked", "saved", "purchased", "worn")
+
+
+def _top_styles(probs: np.ndarray, k: int = 3) -> list[dict]:
+    return [{"style": style_dna.STYLE_KEYS[i], "label": style_dna.STYLES[style_dna.STYLE_KEYS[i]][0],
+             "label_zh": style_dna.STYLES[style_dna.STYLE_KEYS[i]][1], "share": round(float(probs[i]), 3)}
+            for i in np.argsort(-probs)[:k]]
+
+
+def inspiration_out(x: Inspiration) -> InspirationOut:
+    probs = style_dna.get_classifier().predict_proba(np.asarray(x.embedding, np.float32))[0]
+    return InspirationOut(id=x.id, source=x.source, note=x.note, image_url=storage.url_for(x.image_path),
+                          color=x.color, category=x.category, taken_at=x.taken_at, created_at=x.created_at,
+                          top_styles=_top_styles(probs))
+
+
+def add_inspiration(db: Session, user: User, data: bytes, source: str, note: str | None,
+                    taken_at: datetime | None) -> Inspiration:
+    """Inspiration images are whole looks (often with a person), so they are not cut out."""
+    img = storage.load_upload(data)
+    emb = get_embedder()
+    vec = emb.embed_images([img])[0]
+    tags = auto_tags(img, vec, emb)
+    x = Inspiration(user_id=user.id, source=source, note=(note or "")[:200],
+                    image_path=storage.save_image(img, f"inspiration/{user.id}"), embedding=vec.tolist(),
+                    color=tags.color, category=tags.category, taken_at=taken_at)
+    db.add(x)
+    db.commit()
+    return x
+
+
+def delete_inspiration(db: Session, x: Inspiration) -> None:
+    storage.delete(x.image_path)
+    db.delete(x)
+    db.commit()
+
+
+def _samples(user: User, inspirations: list[Inspiration]) -> tuple[list, list]:
+    clf = style_dna.get_classifier()
+    wanted, owned = [], []
+    rows = [(x.id, x.embedding, x.source, x.color, x.category, x.taken_at, x.image_path) for x in inspirations]
+    rows += [(i.id, i.embedding, "worn" if i.wear_count else "owned", i.color, i.category,
+              i.last_worn_at or i.created_at, i.cutout_path) for i in user.items if i.embedding]
+    if not rows:
+        return wanted, owned
+    V = np.asarray([r[1] for r in rows], np.float32)
+    P, D = clf.predict_proba(V), clf.dimensions(V)
+    for r, v, p, d in zip(rows, V, P, D):
+        sample = style_dna.Sample(id=r[0], vec=v, probs=p, source=r[2], color=r[3], category=r[4],
+                                  taken_at=r[5], image_url=storage.url_for(r[6]), dims=d)
+        (wanted if r[2] in style_dna.WANTED_SOURCES else owned).append(sample)
+    return wanted, owned
+
+
+def style_profile(db: Session, user: User) -> dict:
+    xs = list(db.scalars(select(Inspiration).where(Inspiration.user_id == user.id)))
+    wanted, owned = _samples(user, xs)
+    clf = style_dna.get_classifier()
+    return {
+        "model": {"mode": clf.mode, **clf.meta},
+        "overall": style_dna.analyze(wanted + owned),
+        "wanted": style_dna.analyze(wanted),
+        "owned": style_dna.analyze(owned),
+        "compare": style_dna.compare(wanted, owned),
+    }

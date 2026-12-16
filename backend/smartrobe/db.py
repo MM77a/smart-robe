@@ -75,6 +75,23 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Inspiration(Base):
+    """An image that tells us about taste without being in the closet: something the person
+    liked, saved, bought or wore (a past purchase, a screenshot, a street-style photo)."""
+
+    __tablename__ = "inspirations"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(12), default="liked")  # liked|saved|purchased|worn
+    note: Mapped[str] = mapped_column(String(200), default="")
+    image_path: Mapped[str] = mapped_column(String(255))
+    embedding: Mapped[list] = mapped_column(JSON)
+    color: Mapped[str] = mapped_column(String(20), default="unknown")
+    category: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class TryOnJob(Base):
     __tablename__ = "tryon_jobs"
 

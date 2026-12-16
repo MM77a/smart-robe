@@ -144,6 +144,26 @@ def person_mask(person: Image.Image) -> np.ndarray:
     return mask
 
 
+def region_boxes(mask: np.ndarray) -> dict[str, tuple[int, int, int, int]]:
+    """Garment regions from standard body proportions of the silhouette's bounding box
+    (head ~13% of height, shoulders ~17%, hips ~50%, ankles ~95%)."""
+    ys, xs = np.nonzero(mask)
+    y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+    h, cx = y1 - y0, (x0 + x1) / 2
+    w = min(x1 - x0, 0.5 * h)
+
+    def box(width, top, bottom):
+        return (int(cx - width / 2), int(y0 + top * h), int(cx + width / 2), int(y0 + bottom * h))
+
+    return {
+        "top": box(0.95 * w, 0.15, 0.52),
+        "outerwear": box(1.05 * w, 0.14, 0.60),
+        "dress": box(1.0 * w, 0.15, 0.80),
+        "bottom": box(0.75 * w, 0.46, 0.97),
+        "shoes": box(0.7 * w, 0.92, 1.0),
+    }
+
+
 def body_boxes(person: Image.Image) -> dict[str, tuple[int, int, int, int]]:
     """Garment regions from the pose skeleton, or from silhouette proportions as a fallback."""
     est = _pose_estimator()
@@ -187,19 +207,41 @@ def _paste(canvas: Image.Image, layer: Image.Image, x: int, y: int) -> None:
     canvas.alpha_composite(layer.crop((left, top, right, bottom)), dest=(x + left, y + top))
 
 
+def pick_device() -> str:
+    """CUDA GPU, then Apple silicon (MPS), then CPU."""
+    import torch
+
+    if torch.cuda.is_available():
+        return "cuda"
+    if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 class DiffusionProvider:
     name = "diffusion"
 
-    def __init__(self, model_id: str, steps: int) -> None:
+    def __init__(self, model_id: str, steps: int, fast: bool = False, lcm_lora: str = "") -> None:
         import torch
         from diffusers import AutoPipelineForInpainting
 
         self._torch = torch
-        cuda = torch.cuda.is_available()
-        self.pipe = AutoPipelineForInpainting.from_pretrained(
-            model_id, torch_dtype=torch.float16 if cuda else torch.float32
-        ).to("cuda" if cuda else "cpu")
+        self.device = pick_device()
+        dtype = torch.float16 if self.device in ("cuda", "mps") else torch.float32
+        self.pipe = AutoPipelineForInpainting.from_pretrained(model_id, torch_dtype=dtype).to(self.device)
+        self.fast = fast
+        self.guidance = 7.0
         self.steps = steps
+        self.size = 768
+        if fast:
+            # Latent Consistency LoRA: 4-6 denoising steps instead of 30, no classifier-free guidance.
+            # This is what makes a realistic render practical on a laptop CPU or Apple silicon.
+            from diffusers import LCMScheduler
+
+            self.pipe.scheduler = LCMScheduler.from_config(self.pipe.scheduler.config)
+            self.pipe.load_lora_weights(lcm_lora)
+            self.pipe.fuse_lora()
+            self.steps, self.guidance, self.size = min(steps, 6), 1.0, 512
         self._lock = threading.Lock()
 
     def render(self, person: Image.Image, garments: list[GarmentInput]) -> Image.Image:
@@ -214,13 +256,13 @@ class DiffusionProvider:
         mask = Image.fromarray(m).filter(ImageFilter.GaussianBlur(8))
         desc = ", ".join(g.description for g in garments)
         prompt = f"full body photo of a person wearing {desc}, realistic fabric, natural lighting, high quality"
-        size = _fit64(person.size)
+        size = _fit64(person.size, self.size)
         with self._lock:
             out = self.pipe(
                 prompt=prompt,
-                negative_prompt="deformed, extra limbs, blurry, low quality",
+                negative_prompt=None if self.fast else "deformed, extra limbs, blurry, low quality",
                 image=composite.resize(size), mask_image=mask.resize(size),
-                strength=0.75, num_inference_steps=self.steps, guidance_scale=7.0,
+                strength=0.75, num_inference_steps=self.steps, guidance_scale=self.guidance,
                 width=size[0], height=size[1],
             ).images[0]
         return out.resize(person.size)
@@ -274,6 +316,8 @@ def _build(kind: str) -> TryOnProvider:
     s = get_settings()
     if kind == "diffusion":
         return DiffusionProvider(s.diffusion_model, s.diffusion_steps)
+    if kind == "diffusion_fast":
+        return DiffusionProvider(s.diffusion_fast_model, 4, fast=True, lcm_lora=s.lcm_lora)
     if kind == "idm_vton":
         return IdmVtonProvider(s.idm_vton_space)
     return OverlayProvider()
