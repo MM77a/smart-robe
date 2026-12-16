@@ -86,6 +86,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="/tmp/amz")
     ap.add_argument("--users", type=int, default=800, help="users to evaluate (CLIP on CPU is the bottleneck)")
+    ap.add_argument("--no-tune", action="store_true", help="evaluate the weights file as it is (no alpha / scale update)")
+    ap.add_argument("--out", default="exp3_4_amazon.json")
     args = ap.parse_args()
     data = Path(args.data)
 
@@ -108,8 +110,13 @@ def main() -> None:
 
     # ---- 3c: domain check and alpha tuning on weak title labels -----------------------------
     zs, pr = clf.zero_shot(X), clf.probe(X)
+    # items whose titles trained the adapted probe (amazon_adapt.py) are not used to evaluate it
+    held = RESULTS / "adapt_train_asins.txt"
+    exclude = set(held.read_text().split()) if (args.no_tune and held.exists()) else set()
     labelled = []
     for a in asins:
+        if a in exclude:
+            continue
         title = (items[a].get("title") or "").lower()
         hits = [s for s, rx in TITLE_RULES.items() if re.search(rx, title)]
         if len(hits) == 1:
@@ -123,13 +130,16 @@ def main() -> None:
         top3 = float(np.mean([y in np.argsort(-row)[:3] for row, y in zip(p, ly)]))
         alpha_rows.append({"alpha": alpha, "top1": top1, "top3": top3})
         print(f"  alpha {alpha:.2f}: top1 {top1:.3f} top3 {top3:.3f}")
-    best_alpha = max(alpha_rows, key=lambda r: (r["top3"] + r["top1"]))["alpha"]
+    best_alpha = clf.alpha if args.no_tune else max(alpha_rows, key=lambda r: (r["top3"] + r["top1"]))["alpha"]
     per_style = {STYLE_KEYS[s]: int(c) for s, c in Counter(ly.tolist()).items()}
     chance = max(per_style.values()) / len(ly)
 
     # store the tuned alpha and recalibrate the dimension scale on product photos + street snaps
     w = dict(np.load(WEIGHTS_PATH, allow_pickle=False))
-    w["alpha"] = np.float32(best_alpha)
+    if args.no_tune:
+        w["alpha"] = np.float32(clf.alpha)
+    else:
+        w["alpha"] = np.float32(best_alpha)
     raw = clf.raw_dimensions(X)
     fs14 = np.load("/tmp/cache/fs14_clip.npz", allow_pickle=False)["vecs"]
     raw_all = np.concatenate([raw, clf.raw_dimensions(fs14)])
@@ -246,8 +256,8 @@ def main() -> None:
         "exp4_yearly_style_shares": {"years": yearly, "slope_per_year": slopes,
                                      "caveat": "users sampled for 20+ clothing reviews; not representative"},
     }
-    (RESULTS / "exp3_4_amazon.json").write_text(json.dumps(out, indent=2, ensure_ascii=False))
-    print("saved", RESULTS / "exp3_4_amazon.json")
+    (RESULTS / args.out).write_text(json.dumps(out, indent=2, ensure_ascii=False))
+    print("saved", RESULTS / args.out)
 
 
 if __name__ == "__main__":
