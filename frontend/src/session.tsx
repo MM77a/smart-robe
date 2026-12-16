@@ -23,6 +23,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    // ?profile=<id> opens an existing profile (the demo seed script prints such a link)
+    const fromUrl = new URLSearchParams(window.location.search).get('profile')
+    if (fromUrl) {
+      localStorage.setItem(KEY, fromUrl)
+      window.history.replaceState(null, '', window.location.pathname)
+    }
     const id = localStorage.getItem(KEY)
     Promise.all([api.meta(), api.health(), id ? api.getUser(id).catch(() => null) : Promise.resolve(null)])
       .then(([m, h, u]) => {

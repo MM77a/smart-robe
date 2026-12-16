@@ -10,14 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import storage
-from .db import Event, Item, TryOnJob, User, session_factory, utcnow
+from .db import Event, Inspiration, Item, TryOnJob, User, session_factory, utcnow
 from .ml import recommender as rec
-from .ml import taste
+from .ml import style_dna, taste
 from .ml.embedder import get_embedder
 from .ml.segment import cutout, get_segmenter
 from .ml.tagging import auto_tags
 from .ml.tryon import GarmentInput, get_provider
-from .schemas import Insights, ItemOut, QuizAnswers, TryOnJobOut, UserOut
+from .schemas import Insights, InspirationOut, ItemOut, QuizAnswers, TryOnJobOut, UserOut
 
 log = logging.getLogger(__name__)
 
@@ -126,6 +126,13 @@ def build_profile(db: Session, user: User, items: dict[str, Item]) -> rec.Profil
         if e.kind == "dislike":
             disliked.add(frozenset(e.item_ids))
     quiz_vec = np.asarray(user.quiz_vector, dtype=np.float32) if user.quiz_vector and emb.multimodal else None
+    # Liked / saved inspiration images say what the person wants to look like: blend them in.
+    liked = db.scalars(select(Inspiration).where(Inspiration.user_id == user.id,
+                                                 Inspiration.source.in_(style_dna.WANTED_SOURCES))).all()
+    if liked and emb.multimodal:
+        v = np.mean([np.asarray(x.embedding, np.float32) for x in liked], axis=0)
+        v = v / max(float(np.linalg.norm(v)), 1e-8)
+        quiz_vec = v if quiz_vec is None else (quiz_vec + v) / max(float(np.linalg.norm(quiz_vec + v)), 1e-8)
     return rec.Profile(
         quiz_vec=quiz_vec,
         learned_vec=taste.behaviour_vector(taste_events, emb.dim),
@@ -246,3 +253,111 @@ def run_tryon_job(job_id: str) -> None:
         job.finished_at = utcnow()
         db.commit()
 
+
+
+# ── style DNA and wanted vs owned ────────────────────────────────────────────
+
+INSPIRATION_SOURCES = ("liked", "saved", "purchased", "worn")
+
+
+def _top_styles(probs: np.ndarray, k: int = 3) -> list[dict]:
+    return [{"style": style_dna.STYLE_KEYS[i], "label": style_dna.STYLES[style_dna.STYLE_KEYS[i]][0],
+             "label_zh": style_dna.STYLES[style_dna.STYLE_KEYS[i]][1], "share": round(float(probs[i]), 3)}
+            for i in np.argsort(-probs)[:k]]
+
+
+def inspiration_out(x: Inspiration) -> InspirationOut:
+    probs = style_dna.get_classifier().predict_proba(np.asarray(x.embedding, np.float32))[0]
+    return InspirationOut(id=x.id, source=x.source, note=x.note, image_url=storage.url_for(x.image_path),
+                          color=x.color, category=x.category, taken_at=x.taken_at, created_at=x.created_at,
+                          top_styles=_top_styles(probs))
+
+
+def add_inspiration(db: Session, user: User, data: bytes, source: str, note: str | None,
+                    taken_at: datetime | None, img: Image.Image | None = None) -> Inspiration:
+    """Inspiration images are whole looks (often with a person), so they are not cut out."""
+    img = img if img is not None else storage.load_upload(data)
+    emb = get_embedder()
+    vec = emb.embed_images([img])[0]
+    tags = auto_tags(img, vec, emb)
+    x = Inspiration(user_id=user.id, source=source, note=(note or "")[:200],
+                    image_path=storage.save_image(img, f"inspiration/{user.id}"), embedding=vec.tolist(),
+                    color=tags.color, category=tags.category, taken_at=taken_at)
+    db.add(x)
+    db.commit()
+    return x
+
+
+def delete_inspiration(db: Session, x: Inspiration) -> None:
+    storage.delete(x.image_path)
+    db.delete(x)
+    db.commit()
+
+
+def _samples(user: User, inspirations: list[Inspiration]) -> tuple[list, list]:
+    clf = style_dna.get_classifier()
+    wanted, owned = [], []
+    rows = [(x.id, x.embedding, x.source, x.color, x.category, x.taken_at, x.image_path) for x in inspirations]
+    rows += [(i.id, i.embedding, "worn" if i.wear_count else "owned", i.color, i.category,
+              i.last_worn_at or i.created_at, i.cutout_path) for i in user.items if i.embedding]
+    if not rows:
+        return wanted, owned
+    V = np.asarray([r[1] for r in rows], np.float32)
+    P, D = clf.predict_proba(V), clf.dimensions(V)
+    for r, v, p, d in zip(rows, V, P, D):
+        sample = style_dna.Sample(id=r[0], vec=v, probs=p, source=r[2], color=r[3], category=r[4],
+                                  taken_at=r[5], image_url=storage.url_for(r[6]), dims=d)
+        (wanted if r[2] in style_dna.WANTED_SOURCES else owned).append(sample)
+    return wanted, owned
+
+
+def style_profile(db: Session, user: User) -> dict:
+    xs = list(db.scalars(select(Inspiration).where(Inspiration.user_id == user.id)))
+    wanted, owned = _samples(user, xs)
+    clf = style_dna.get_classifier()
+    return {
+        "model": {"mode": clf.mode, **clf.meta},
+        "overall": style_dna.analyze(wanted + owned),
+        "wanted": style_dna.analyze(wanted),
+        "owned": style_dna.analyze(owned),
+        "compare": style_dna.compare(wanted, owned),
+    }
+
+
+# ── taste deck ───────────────────────────────────────────────────────────────
+
+_deck_cache: list[dict] | None = None
+
+
+def deck() -> list[dict]:
+    """Cards for the swipe-to-like onboarding: every image in settings.deck_dir, cut out once."""
+    global _deck_cache
+    if _deck_cache is not None:
+        return _deck_cache
+    from .config import get_settings
+    from .ml.tagging import dominant_color
+
+    folder = get_settings().deck_dir
+    files = sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+                   and not p.stem.startswith("user")) if folder.is_dir() else []
+    cards = []
+    for p in files:
+        rel = f"deck/{p.stem}.png"
+        dest = storage.abspath(rel)
+        if not dest.exists():
+            cut = cutout(Image.open(p).convert("RGB"), get_segmenter())
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            cut.save(dest)
+        _, rgb = dominant_color(Image.open(dest))
+        cards.append({"id": p.stem, "image_url": storage.url_for(rel), "color_rgb": rgb, "rel": rel})
+    _deck_cache = cards
+    return cards
+
+
+def like_card(db: Session, user: User, card_id: str) -> Inspiration:
+    card = next((c for c in deck() if c["id"] == card_id), None)
+    if card is None:
+        raise KeyError(card_id)
+    # keep the cut-out (transparent background) so it sits on a colour field like closet items
+    img = Image.open(storage.abspath(card["rel"])).convert("RGBA")
+    return add_inspiration(db, user, b"", "liked", f"deck:{card_id}", None, img=img)

@@ -92,3 +92,15 @@ class Insights(BaseModel):
     possible_outfits: int
     total_wears: int
     avg_cost_per_wear: float | None
+
+
+class InspirationOut(BaseModel):
+    id: str
+    source: str
+    note: str
+    image_url: str | None
+    color: str
+    category: str | None
+    taken_at: datetime | None
+    created_at: datetime
+    top_styles: list[dict] = Field(default_factory=list)

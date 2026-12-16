@@ -1,0 +1,122 @@
+{
+  "setup": "400 simulated people per size; 1-3 styles each, Dirichlet(1) weights, 10% noise; images from the held-out FashionStyle14 test split (840 images)",
+  "metrics": {
+    "total_variation": "distance between estimated and true style mix, 0 = identical, 1 = disjoint",
+    "top1_match": "share of people whose main style is identified",
+    "style_recall": "share of a person's true styles found among the estimate's top-k (k = their number of styles)"
+  },
+  "probe_soft": [
+    {
+      "n_images": 3,
+      "total_variation": 0.3607,
+      "top1_match": 0.765,
+      "style_recall": 0.7108
+    },
+    {
+      "n_images": 5,
+      "total_variation": 0.3168,
+      "top1_match": 0.81,
+      "style_recall": 0.7792
+    },
+    {
+      "n_images": 10,
+      "total_variation": 0.2975,
+      "top1_match": 0.8375,
+      "style_recall": 0.8475
+    },
+    {
+      "n_images": 20,
+      "total_variation": 0.2711,
+      "top1_match": 0.9125,
+      "style_recall": 0.8788
+    },
+    {
+      "n_images": 50,
+      "total_variation": 0.2475,
+      "top1_match": 0.9175,
+      "style_recall": 0.92
+    },
+    {
+      "n_images": 100,
+      "total_variation": 0.2429,
+      "top1_match": 0.9225,
+      "style_recall": 0.915
+    }
+  ],
+  "probe_hard": [
+    {
+      "n_images": 3,
+      "total_variation": 0.3537,
+      "top1_match": 0.705,
+      "style_recall": 0.6958
+    },
+    {
+      "n_images": 5,
+      "total_variation": 0.3242,
+      "top1_match": 0.78,
+      "style_recall": 0.7617
+    },
+    {
+      "n_images": 10,
+      "total_variation": 0.2836,
+      "top1_match": 0.825,
+      "style_recall": 0.8313
+    },
+    {
+      "n_images": 20,
+      "total_variation": 0.2463,
+      "top1_match": 0.91,
+      "style_recall": 0.8646
+    },
+    {
+      "n_images": 50,
+      "total_variation": 0.2046,
+      "top1_match": 0.9375,
+      "style_recall": 0.9163
+    },
+    {
+      "n_images": 100,
+      "total_variation": 0.1793,
+      "top1_match": 0.9275,
+      "style_recall": 0.9313
+    }
+  ],
+  "zero_shot_soft": [
+    {
+      "n_images": 3,
+      "total_variation": 0.6154,
+      "top1_match": 0.37,
+      "style_recall": 0.3842
+    },
+    {
+      "n_images": 5,
+      "total_variation": 0.6192,
+      "top1_match": 0.3525,
+      "style_recall": 0.4071
+    },
+    {
+      "n_images": 10,
+      "total_variation": 0.5846,
+      "top1_match": 0.445,
+      "style_recall": 0.4717
+    },
+    {
+      "n_images": 20,
+      "total_variation": 0.5782,
+      "top1_match": 0.4425,
+      "style_recall": 0.4963
+    },
+    {
+      "n_images": 50,
+      "total_variation": 0.583,
+      "top1_match": 0.4625,
+      "style_recall": 0.5008
+    },
+    {
+      "n_images": 100,
+      "total_variation": 0.589,
+      "top1_match": 0.455,
+      "style_recall": 0.495
+    }
+  ]
+}

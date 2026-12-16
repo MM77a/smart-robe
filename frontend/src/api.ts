@@ -3,7 +3,7 @@
 export type Category = 'top' | 'bottom' | 'dress' | 'outerwear' | 'shoes'
 export type Occasion = 'casual' | 'work' | 'formal' | 'date' | 'sport'
 export type EventKind = 'like' | 'dislike' | 'wear' | 'skip'
-export type Provider = 'overlay' | 'diffusion' | 'idm_vton'
+export type Provider = 'overlay' | 'diffusion_fast' | 'diffusion' | 'idm_vton'
 
 export interface QuizAnswers {
   styles: string[]
@@ -81,6 +81,57 @@ export interface Meta {
   categories: Category[]
 }
 
+export type InspirationSource = 'liked' | 'saved' | 'purchased' | 'worn'
+
+export interface StyleShare {
+  style: string
+  label: string
+  label_zh: string
+  share: number
+  description?: string
+  examples?: string[]
+}
+
+export interface Inspiration {
+  id: string
+  source: InspirationSource
+  note: string
+  image_url: string
+  color: string
+  category: string | null
+  taken_at: string | null
+  created_at: string
+  top_styles: StyleShare[]
+}
+
+export interface DeckCard {
+  id: string
+  image_url: string
+  color_rgb: number[]
+}
+
+export interface DnaPart {
+  n_images: number
+  styles: StyleShare[]
+  confidence: number
+  dimensions: { dimension: string; label: string; label_zh: string; poles: string; value: number }[]
+  facets: { style: string; label_zh: string; share: number; colors: string[]; examples: string[] }[]
+  palette: { color: string; share: number }[]
+}
+
+export interface StyleDna {
+  model: { mode: string; test_accuracy?: number }
+  overall: DnaPart
+  wanted: DnaPart
+  owned: DnaPart
+  compare: {
+    gaps: { style: string; label_zh: string; wanted: number; owned: number; gap: number }[]
+    near_duplicates: { wanted: string; owned: string; owned_id: string; similarity: number }[]
+    recreate: { wanted: string; pieces: { id: string; image_url: string; category: string | null }[] }[]
+    distance: number | null
+  }
+}
+
 export interface Health {
   embedder: string
   segmenter: string
@@ -142,6 +193,17 @@ export const api = {
     return request<TryOnJob>(`/api/users/${id}/tryon`, { method: 'POST', body: fd })
   },
   tryOnStatus: (jobId: string) => request<TryOnJob>(`/api/tryon/${jobId}`),
+  deck: () => request<DeckCard[]>('/api/deck'),
+  likeCard: (id: string, cardId: string) => request<Inspiration>(`/api/users/${id}/deck/${cardId}`, { method: 'POST' }),
+  inspirations: (id: string) => request<Inspiration[]>(`/api/users/${id}/inspirations`),
+  addInspiration: (id: string, file: File, source: InspirationSource) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('source', source)
+    return request<Inspiration>(`/api/users/${id}/inspirations`, { method: 'POST', body: fd })
+  },
+  deleteInspiration: (inspirationId: string) => request<void>(`/api/inspirations/${inspirationId}`, { method: 'DELETE' }),
+  styleDna: (id: string) => request<StyleDna>(`/api/users/${id}/style-dna`),
 }
 
 // Current conditions from Open-Meteo (free, no key). Returns null when location is unavailable.
