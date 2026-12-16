@@ -1,47 +1,97 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #f6f2ea;
-  --color-card: #fffdf9;
-  --color-ink: #1f2a24;
-  --color-muted: #6b716b;
-  --color-line: #e4ddd0;
-  --color-forest: #2f3e34;
-  --color-sage: #8aa18f;
-  --color-clay: #c2693e;
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --color-ink: #0e0d0c;
+  --color-bone: #f3eee6;
+  --color-sand: #e3dcd0;
+  --font-sans: "Inter Tight", "Noto Sans SC", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Instrument Serif", "Noto Serif SC", Georgia, serif;
+  --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
 }
 
 body {
-  @apply bg-paper text-ink antialiased;
+  @apply bg-ink text-bone antialiased;
+  overscroll-behavior: none;
 }
 
-@utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition
-    disabled:cursor-not-allowed disabled:opacity-50;
+/* round icon button: 44px minimum touch target */
+@utility orb {
+  @apply inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-current/35 transition
+    duration-300 hover:border-current active:scale-95 disabled:opacity-40;
 }
-@utility btn-primary {
-  @apply btn bg-forest text-paper hover:bg-ink;
+@utility orb-solid {
+  @apply inline-flex h-20 w-20 shrink-0 items-center justify-center rounded-full transition duration-300 active:scale-95
+    disabled:opacity-40;
 }
-@utility btn-ghost {
-  @apply btn border border-line bg-card hover:border-ink;
+@utility serif {
+  font-family: var(--font-serif);
 }
-@utility chip {
-  @apply rounded-full border border-line bg-card px-3 py-1.5 text-sm transition hover:border-ink;
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
-@utility chip-on {
-  @apply chip border-forest bg-forest text-paper hover:border-forest;
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
-@utility card {
-  @apply rounded-2xl border border-line bg-card;
+@utility rise {
+  animation: rise 0.7s var(--ease-out-soft) both;
 }
-@utility label {
-  @apply text-xs font-medium uppercase tracking-wider text-muted;
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(4%, -3%) scale(1.06);
+  }
 }
-@utility input {
-  @apply w-full rounded-lg border border-line bg-card px-3 py-2 text-sm outline-none focus:border-ink;
+@utility drift {
+  animation: drift 14s ease-in-out infinite;
 }
-.checker {
-  background-color: #f3eee5;
+
+input[type="range"].scrub {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+input[type="range"].scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background: var(--color-bone);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
+}
+input[type="range"].scrub::-moz-range-thumb {
+  width: 48px;
+  height: 48px;
+  border: none;
+  border-radius: 24px;
+  background: var(--color-bone);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

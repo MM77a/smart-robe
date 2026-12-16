@@ -299,6 +299,8 @@ def analyze(samples: list[Sample], now: datetime | None = None) -> dict:
         "n_images": len(samples),
         "sources": dict(by_source),
         "styles": [{"style": STYLE_KEYS[i], "label": STYLES[STYLE_KEYS[i]][0],
+                    "examples": [s.image_url for s in sorted(samples, key=lambda s: -float(s.probs[i]))[:3]
+                                 if s.image_url],
                     "label_zh": STYLES[STYLE_KEYS[i]][1],
                     "description": STYLES[STYLE_KEYS[i]][2], "share": round(float(dist[i]), 4)} for i in order],
         "confidence": _confidence(dist, len(samples)),

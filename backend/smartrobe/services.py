@@ -126,6 +126,13 @@ def build_profile(db: Session, user: User, items: dict[str, Item]) -> rec.Profil
         if e.kind == "dislike":
             disliked.add(frozenset(e.item_ids))
     quiz_vec = np.asarray(user.quiz_vector, dtype=np.float32) if user.quiz_vector and emb.multimodal else None
+    # Liked / saved inspiration images say what the person wants to look like: blend them in.
+    liked = db.scalars(select(Inspiration).where(Inspiration.user_id == user.id,
+                                                 Inspiration.source.in_(style_dna.WANTED_SOURCES))).all()
+    if liked and emb.multimodal:
+        v = np.mean([np.asarray(x.embedding, np.float32) for x in liked], axis=0)
+        v = v / max(float(np.linalg.norm(v)), 1e-8)
+        quiz_vec = v if quiz_vec is None else (quiz_vec + v) / max(float(np.linalg.norm(quiz_vec + v)), 1e-8)
     return rec.Profile(
         quiz_vec=quiz_vec,
         learned_vec=taste.behaviour_vector(taste_events, emb.dim),
@@ -267,9 +274,9 @@ def inspiration_out(x: Inspiration) -> InspirationOut:
 
 
 def add_inspiration(db: Session, user: User, data: bytes, source: str, note: str | None,
-                    taken_at: datetime | None) -> Inspiration:
+                    taken_at: datetime | None, img: Image.Image | None = None) -> Inspiration:
     """Inspiration images are whole looks (often with a person), so they are not cut out."""
-    img = storage.load_upload(data)
+    img = img if img is not None else storage.load_upload(data)
     emb = get_embedder()
     vec = emb.embed_images([img])[0]
     tags = auto_tags(img, vec, emb)
@@ -315,3 +322,42 @@ def style_profile(db: Session, user: User) -> dict:
         "owned": style_dna.analyze(owned),
         "compare": style_dna.compare(wanted, owned),
     }
+
+
+# ── taste deck ───────────────────────────────────────────────────────────────
+
+_deck_cache: list[dict] | None = None
+
+
+def deck() -> list[dict]:
+    """Cards for the swipe-to-like onboarding: every image in settings.deck_dir, cut out once."""
+    global _deck_cache
+    if _deck_cache is not None:
+        return _deck_cache
+    from .config import get_settings
+    from .ml.tagging import dominant_color
+
+    folder = get_settings().deck_dir
+    files = sorted(p for p in folder.glob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+                   and not p.stem.startswith("user")) if folder.is_dir() else []
+    cards = []
+    for p in files:
+        rel = f"deck/{p.stem}.png"
+        dest = storage.abspath(rel)
+        if not dest.exists():
+            cut = cutout(Image.open(p).convert("RGB"), get_segmenter())
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            cut.save(dest)
+        _, rgb = dominant_color(Image.open(dest))
+        cards.append({"id": p.stem, "image_url": storage.url_for(rel), "color_rgb": rgb, "rel": rel})
+    _deck_cache = cards
+    return cards
+
+
+def like_card(db: Session, user: User, card_id: str) -> Inspiration:
+    card = next((c for c in deck() if c["id"] == card_id), None)
+    if card is None:
+        raise KeyError(card_id)
+    # keep the cut-out (transparent background) so it sits on a colour field like closet items
+    img = Image.open(storage.abspath(card["rel"])).convert("RGBA")
+    return add_inspiration(db, user, b"", "liked", f"deck:{card_id}", None, img=img)

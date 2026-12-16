@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     # Storage
     database_url: str = f"sqlite:///{BACKEND_DIR / 'var' / 'smartrobe.db'}"
     media_dir: Path = BACKEND_DIR / "var" / "media"
+    # Images shown in the "taste deck" a new user swipes through (jpg/png/webp). Add your own.
+    deck_dir: Path = BACKEND_DIR.parent / "demo"
 
     # ML backends.
     #   embedder:  "clip" (CLIP ViT-B/32, needs torch + transformers), "simple"

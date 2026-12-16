@@ -115,3 +115,16 @@ def test_style_dna_and_wanted_vs_owned(client):
     assert cmp["gaps"] and len(cmp["recreate"]) == 2 and cmp["distance"] is not None
     assert client.delete(f"/api/inspirations/{xs[0]['id']}").status_code == 204
     assert len(client.get(f"/api/users/{uid}/inspirations").json()) == 2
+
+
+def test_taste_deck_like_becomes_inspiration(client):
+    cards = client.get("/api/deck").json()
+    assert len(cards) >= 3 and all(c["image_url"].startswith("/media/") for c in cards)
+    assert "rel" not in cards[0]
+    uid = client.post("/api/users", json={"name": "Deck"}).json()["id"]
+    r = client.post(f"/api/users/{uid}/deck/{cards[0]['id']}")
+    assert r.status_code == 201 and r.json()["source"] == "liked"
+    assert r.json()["image_url"].endswith(".png")  # stored as a cut-out
+    assert client.post(f"/api/users/{uid}/deck/nope").status_code == 404
+    dna = client.get(f"/api/users/{uid}/style-dna").json()
+    assert dna["wanted"]["n_images"] == 1 and dna["overall"]["styles"][0]["examples"]

@@ -206,6 +206,21 @@ def delete_inspiration(inspiration_id: str, db: DB) -> None:
     services.delete_inspiration(db, x)
 
 
+@router.get("/deck")
+def taste_deck() -> list[dict]:
+    """Images to swipe through when a new person starts (served from SMARTROBE_DECK_DIR)."""
+    return [{k: v for k, v in c.items() if k != "rel"} for c in services.deck()]
+
+
+@router.post("/users/{user_id}/deck/{card_id}", response_model=InspirationOut, status_code=201)
+def like_deck_card(user_id: str, card_id: str, db: DB) -> InspirationOut:
+    user = _user(db, user_id)
+    try:
+        return services.inspiration_out(services.like_card(db, user, card_id))
+    except KeyError as exc:
+        raise HTTPException(404, "Card not found") from exc
+
+
 @router.get("/users/{user_id}/style-dna")
 def style_dna_profile(user_id: str, db: DB) -> dict:
     """Weighted style mix, five dimensions, facets and trend, for everything the person has shown us,

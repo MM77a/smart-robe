@@ -3,7 +3,7 @@
     cd backend && python -m scripts.seed_demo            # uses SMARTROBE_* settings
     python -m scripts.seed_demo --tryon                  # also renders a try-on preview
 
-Prints the user id; paste it into the web app's "Use existing profile" field.
+Prints the user id and a link (http://localhost:8000/?profile=<id>) that opens this profile in the web app.
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def main() -> None:
             db.expire_all()
             job = db.get(TryOnJob, job.id)
             print(f"\nTry-on {job.status}: media/{job.result_path or job.error}")
-        print(f"\nOpen the web app and use profile id {user.id}")
+        print(f"\nOpen http://localhost:8000/?profile={user.id}")
 
 
 if __name__ == "__main__":
