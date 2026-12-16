@@ -1,0 +1,15 @@
+services:
+  smartrobe:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      SMARTROBE_EMBEDDER: ${SMARTROBE_EMBEDDER:-auto}
+      SMARTROBE_SEGMENTER: ${SMARTROBE_SEGMENTER:-grabcut}
+      SMARTROBE_TRYON: ${SMARTROBE_TRYON:-overlay}
+    volumes:
+      - data:/data      # database and uploaded photos
+      - models:/models  # downloaded model weights (CLIP, SAM, pose)
+volumes:
+  data:
+  models:

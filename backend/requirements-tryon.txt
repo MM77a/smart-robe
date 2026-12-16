@@ -1,0 +1,5 @@
+# Optional generative try-on providers (SMARTROBE_TRYON=diffusion or idm_vton)
+-r requirements-ml.txt
+diffusers>=0.30
+accelerate>=0.33
+gradio_client>=1.3

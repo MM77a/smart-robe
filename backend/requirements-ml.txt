@@ -1,0 +1,5 @@
+# CLIP embeddings / zero-shot tagging and SAM segmentation.
+# CPU-only PyTorch: pip install torch --index-url https://download.pytorch.org/whl/cpu
+-r requirements.txt
+torch>=2.3
+transformers>=4.44

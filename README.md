@@ -1,180 +1,156 @@
-# Smart-Robe 👗✨
+# Smart-Robe
 
-> **An AI-powered personal stylist** – upload your wardrobe, discover your style, and virtually try on outfits using state-of-the-art machine learning.
+**Sustainable fashion recommendation and virtual try-on with multimodal learning and diffusion models.**
 
----
+Smart-Robe is an AI stylist that works with the clothes you already own. Photograph your garments, take a
+short style test, and every day it suggests complete outfits for the weather and your plans, learns from
+what you wear, nudges forgotten pieces back into rotation, and lets you preview a look on your own photo.
 
-## Architecture Overview
+> Course project by Mao Jingqi. This repository is a full, runnable implementation of the proposal
+> "Sustainable Fashion Recommendation and Virtual Try-On Synthesis via Multimodal Learning and Diffusion Models".
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                          Browser (Next.js 14)                    │
-│  Landing · Style Quiz · Wardrobe · Outfit Recommendations · Try-On│
-└──────────────────┬───────────────────────────────────────────────┘
-                   │ REST (axios)
-┌──────────────────▼───────────────────────────────────────────────┐
-│                    FastAPI Backend  :8000                         │
-│  /wardrobe/upload  /recommendation  /tryon  /user/profile         │
-│        │                  │               │                       │
-│   SAM Segment.      Cosine Sim.     Celery Task                   │
-│   CLIP Embed.       Two-Tower       (Redis queue)                 │
-└──────┬───────────────────┬───────────────────┬────────────────────┘
-       │                   │                   │
-┌──────▼──────┐  ┌─────────▼───────┐  ┌───────▼───────────────────┐
-│  PostgreSQL  │  │  ML Layer       │  │  Celery Worker             │
-│  (items,    │  │  ┌─ CLIP        │  │  run_tryon_task →           │
-│   users)    │  │  ├─ ViT         │  │  Stable Diffusion           │
-└─────────────┘  │  ├─ Two-Tower   │  │  img2img pipeline           │
-                 │  ├─ SASRec      │  └───────────────────────────┘
-                 │  └─ Outfit Rank │
-                 └─────────────────┘
-```
-
-## ML Layers
-
-| Layer | Components | Purpose |
+| Today's outfits | Wardrobe | Impact |
 |---|---|---|
-| **Style Understanding** | CLIP fine-tuner (InfoNCE), ViT extractor, SAM segmentation | Embed & segment garment images |
-| **Recommendation** | Two-Tower (BPR), SASRec (self-attention), K-Means cold-start, Outfit Ranker | Personalised outfit ranking |
-| **Virtual Try-On** | Stable Diffusion img2img, Pose Estimator | Generate try-on composites |
+| ![Today](docs/today.jpg) | ![Wardrobe](docs/wardrobe.jpg) | ![Impact](docs/impact.jpg) |
+| Three different looks for the occasion and temperature, with reasons | Photos are cut out and tagged by AI | How much of the wardrobe is actually worn |
 
 ---
 
-## Prerequisites
+## How the proposal maps to the code
 
-- **Python 3.11+**
-- **Node.js 18+** and npm
-- **Docker** and **Docker Compose** (for the full stack)
-- GPU recommended for ML inference (CPU fallback available)
+| Proposal | Implementation | File |
+|---|---|---|
+| **Layer 1 · Understand style**: CLIP image + text understanding (InfoNCE) | CLIP ViT-B/32 embeds every garment; zero-shot prompts tag category, formality, warmth and style words. K-Means on garment pixels names the dominant colour (CIE-Lab). | `backend/smartrobe/ml/embedder.py`, `ml/tagging.py` |
+| **Your photos**: SAM / instance segmentation isolates clothes | Segment Anything (`SMARTROBE_SEGMENTER=sam`) or GrabCut (CPU default), with a fast path for plain studio backgrounds | `ml/segment.py` |
+| **Layer 2 · Know your taste**: style test → initial profile, K-Means user groups, sequential taste evolution, two-tower match, cosine score | The style test is embedded with the same text encoder, so the profile lives in garment space and is assigned to the nearest of 10 style archetypes. Likes / wears / dislikes build a behaviour vector with exponential time decay (half-life 21 days). Users and garments meet in one embedding space and are scored by cosine similarity. | `ml/taste.py` |
+| **Constrained multimodal compatibility modelling** | Hard constraints (occasion formality, temperature, layering) → outfit templates (top+bottom+shoes, dress+shoes, + outer layer when cold) → unary scores (taste, learned taste, CLIP occasion match, warmth fit, colour preference, rotation bonus) + pairwise compatibility (colour harmony, visual coherence, formality consistency) → Maximal Marginal Relevance for three *different* looks. Each look comes with readable reasons. | `ml/recommender.py` |
+| **Sustainability**: every item used more, better, longer | Rotation bonus for pieces not worn recently; Impact page with 30-day utilisation, outfits possible without buying anything, cost per wear, never-worn pieces | `ml/recommender.py`, `services.py`, `frontend/src/pages/Insights.tsx` |
+| **Layer 3 · Show the result**: conditional diffusion try-on | `overlay`: Keypoint R-CNN finds shoulders, hips and ankles and places the garment cut-outs (CPU, seconds). `diffusion`: Stable Diffusion inpainting re-draws the clothing region conditioned on the overlay and a text description from the tags. `idm_vton`: hosted IDM-VTON Space. | `ml/tryon.py` |
+
+Real-time trend crawling and Fashion-Gen fine-tuning from the proposal are not included: the app uses
+pretrained CLIP without fine-tuning.
 
 ---
 
-## Quick Start (Docker Compose)
+## Quick start
+
+### Option A: Docker (one command)
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/MM77a/smart-robe.git
-cd smart-robe
-
-# 2. Create your environment file
-cp infra/.env.example infra/.env
-# Edit infra/.env and fill in your API keys
-
-# 3. Start all services
-cd infra
 docker compose up --build
+# open http://localhost:8000
 ```
 
-| Service | URL |
-|---|---|
-| Frontend | http://localhost:3000 |
-| Backend API | http://localhost:8000 |
-| API Docs (Swagger) | http://localhost:8000/docs |
+Model weights (CLIP about 600 MB, pose model about 170 MB) download on first use into the `models` volume.
 
----
+### Option B: run locally
 
-## Manual Setup
+Requirements: Python 3.11+, Node 20+.
 
-### Backend
+```bash
+# 1. Backend
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu   # or the CUDA build
+pip install -r requirements-ml.txt
+uvicorn smartrobe.main:app --reload --port 8000
+
+# 2. Web app (second terminal)
+cd frontend
+npm install
+npm run dev            # http://localhost:5173, proxies /api to :8000
+```
+
+To serve everything from one port, run `npm run build` in `frontend/`; FastAPI then serves the built app
+at http://localhost:8000.
+
+### Demo data
 
 ```bash
 cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-# Copy and configure environment
-cp ../infra/.env.example .env
-
-# Run database migrations (Alembic)
-alembic upgrade head
-
-# Start the API server
-uvicorn app.main:app --reload --port 8000
+python -m scripts.seed_demo --tryon
 ```
 
-### Celery Worker
+This creates a profile from the photos in `demo/`, runs the style test, prints three outfits with their
+reasons and renders a try-on preview. Paste the printed profile id into "Already have a profile?" in the app.
 
-```bash
-# In a separate terminal (same venv)
-celery -A app.tasks.celery_app.celery_app worker --loglevel=info
-```
+### Lightweight mode (no PyTorch)
 
-### Frontend
-
-```bash
-cd frontend
-npm install
-cp ../infra/.env.example .env.local
-# Set NEXT_PUBLIC_API_URL=http://localhost:8000
-npm run dev
-```
-
-### ML Modules (standalone training)
-
-```bash
-cd ml
-
-# Fine-tune CLIP on your fashion dataset
-python -c "
-from style.clip_finetuner import CLIPFinetuner
-ft = CLIPFinetuner()
-# ft.train(your_dataloader, epochs=10)
-"
-
-# Ingest a wardrobe directory
-python -c "
-from style.wardrobe_ingestion import WardrobeIngestion
-wi = WardrobeIngestion()
-items = wi.ingest_directory('path/to/images')
-print(f'Ingested {len(items)} items')
-"
-```
+`pip install -r requirements.txt` alone runs the whole app with a colour-histogram embedder and GrabCut.
+Recommendations still work (constraints, colour harmony, rotation, learning from feedback), but
+auto-tagging is off, so you pick each garment's category, and try-on uses silhouette proportions instead of
+pose keypoints.
 
 ---
 
-## API Reference
+## Configuration
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/user/register` | Register a new user |
-| `POST` | `/user/profile` | Update style profile after quiz |
-| `POST` | `/wardrobe/upload` | Upload & process a clothing image |
-| `GET` | `/recommendation` | Get top-k outfit recommendations |
-| `POST` | `/tryon` | Start a virtual try-on job |
-| `GET` | `/tryon/{job_id}` | Poll try-on job status & result |
-| `GET` | `/health` | Health check |
+All settings are environment variables (or `backend/.env`, see `backend/.env.example`).
 
----
-
-## Environment Variables
-
-| Variable | Description | Required |
+| Variable | Default | Options |
 |---|---|---|
-| `DATABASE_URL` | Async PostgreSQL connection string | ✅ |
-| `REDIS_URL` | Redis connection string (Celery broker) | ✅ |
-| `S3_BUCKET` | AWS S3 bucket for image storage | ✅ |
-| `OPENAI_API_KEY` | OpenAI API key (future use) | ⚠️ |
-| `PINECONE_API_KEY` | Pinecone vector DB API key | ⚠️ |
-| `PINECONE_ENV` | Pinecone environment name | ⚠️ |
-| `SECRET_KEY` | JWT signing secret | ✅ |
-| `ALGORITHM` | JWT algorithm (default: `HS256`) | — |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | Token TTL in minutes (default: 30) | — |
-| `NEXT_PUBLIC_API_URL` | Backend base URL for the frontend | ✅ |
+| `SMARTROBE_EMBEDDER` | `auto` | `clip`, `simple`, `auto` (CLIP when PyTorch is installed) |
+| `SMARTROBE_SEGMENTER` | `auto` | `grabcut`, `sam`, `none` |
+| `SMARTROBE_TRYON` | `overlay` | `overlay`, `diffusion`, `idm_vton` |
+| `SMARTROBE_DIFFUSION_MODEL` | `stabilityai/stable-diffusion-2-inpainting` | any diffusers inpainting model |
+| `SMARTROBE_DATABASE_URL` | SQLite in `backend/var/` | any SQLAlchemy URL |
+| `SMARTROBE_MEDIA_DIR` | `backend/var/media` | where photos and results are stored |
+
+Generative try-on needs the extras: `pip install -r requirements-tryon.txt`. Diffusion runs on CPU but
+takes minutes per image; use a GPU for a live demo.
 
 ---
 
-## Project Structure
+## API
+
+Interactive docs at http://localhost:8000/docs. Main endpoints:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/users` | create a profile |
+| `PUT` | `/api/users/{id}/quiz` | style test → taste profile + archetype |
+| `POST` | `/api/users/{id}/items` | upload a garment photo (segment, embed, tag) |
+| `PATCH` / `DELETE` | `/api/items/{id}` | correct tags, set price / remove |
+| `GET` | `/api/users/{id}/outfits?occasion=work&temp_c=12&rain=false` | ranked outfits with reasons |
+| `POST` | `/api/users/{id}/events` | `like`, `dislike`, `wear`, `skip` feedback |
+| `GET` | `/api/users/{id}/insights` | sustainability statistics |
+| `POST` | `/api/users/{id}/tryon` → `GET /api/tryon/{job}` | asynchronous try-on job |
+
+---
+
+## Project layout
 
 ```
-smart-robe/
-├── backend/          FastAPI app, services, Celery tasks
-├── ml/               ML models (CLIP, ViT, Two-Tower, SASRec, Diffusion)
-├── data/             Dataset loaders and preprocessing utilities
-├── frontend/         Next.js 14 frontend (TypeScript + Tailwind)
-└── infra/            Docker Compose and environment template
+backend/
+  smartrobe/
+    api.py            HTTP routes
+    services.py       glue between the database and the ML layers
+    db.py             SQLAlchemy models (users, items, events, try-on jobs)
+    ml/
+      embedder.py     Layer 1: CLIP / simple embeddings
+      segment.py      garment cut-outs (SAM, GrabCut)
+      tagging.py      zero-shot tags, K-Means colour
+      taste.py        Layer 2: style test, archetypes, behaviour learning
+      recommender.py  constrained outfit generation, compatibility, MMR
+      tryon.py        Layer 3: pose-guided overlay, diffusion, IDM-VTON
+  scripts/seed_demo.py
+  tests/              pytest suite (runs offline with the simple embedder)
+frontend/             React + Vite + Tailwind web app
+demo/                 sample garment photos and a person photo
 ```
 
-## License
+## Tests
 
-MIT
- We want it to become a smart, personal stylist. Based on today’s weather, occasion and whatever your prompt, to make your own ootd, and it must suit your taste.
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
+## Limits worth knowing
+
+- Profiles have no passwords: anyone with the profile id can open it. Fine for a demo, not for public hosting.
+- The quick try-on preview pastes flat cut-outs onto the body; it shows colours and proportions, not draping.
+  Use `diffusion` or `idm_vton` for photographic results.
+- Zero-shot tags are usually right for common garments but can confuse similar categories (for example a cami
+  and a short dress). Every tag can be corrected in the Wardrobe page.
